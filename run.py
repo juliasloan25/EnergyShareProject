@@ -19,7 +19,9 @@ from resources import (
 from optimization import optimize_mix, plot_optimization_convergence
 from dispatch import validate_dispatch
 from analysis import (
-    co2_per_kwh, cc_stats, spared_pct, plot_pie, plot_co2_pie, plot_week,
+    co2_per_kwh, cc_stats, spared_pct,
+    plot_pie, plot_co2_pie, plot_investment_pie,
+    plot_week, plot_seasonal_weeks,
 )
 
 
@@ -96,7 +98,13 @@ if __name__ == "__main__":
     print(f"  CO2 intensity:       {co2:.1f} gCO2/kWh")
     print(f"  Gas plant capacity:  {gas_stats['installed_gas_capacity_MW']:.1f} MW")
     print(f"  Gas load factor:     {gas_stats['gas_load_factor'] * 100:.1f} %")
-    print(f"  Spared (curtailed):  {spared:.1f} % of total production")
+    curtailment_twh = df["curtailment"].sum() / 1e9
+    total_gen_twh   = df["total_generation"].sum() / 1e9
+    demand_twh      = demand.sum() / 1e9
+    print(f"  Spared (curtailed):  {spared:.1f} % of total production "
+          f"({curtailment_twh:.2f} TWh/year)")
+    print(f"  Total generation:    {total_gen_twh:.2f} TWh/year")
+    print(f"  Demand (served):     {demand_twh:.2f} TWh/year")
 
     # ---------------------------------------------------------------
     # [6] Plots
@@ -111,12 +119,19 @@ if __name__ == "__main__":
     # Annual generation mix pie and CO2 emissions pie (both saved to disk
     # and shown interactively; close each window to continue)
     print("  generation mix pie   -> generation_mix.png")
+    print("  investment pie       -> investment_share.png")
     print("  CO2 emissions pie    -> co2_emissions.png")
     print("  dispatch week        -> dispatch_week.png")
+    print("  seasonal weeks (2x2) -> dispatch_seasons.png")
     plot_pie(df, save_path="generation_mix.png")
+    plot_investment_pie(result["fractions"], save_path="investment_share.png")
     plot_co2_pie(df, EMISSION_FACTORS, save_path="co2_emissions.png")
 
     # One-week dispatch stackplot (starting hour 0 = first week of the year)
     fig_week = plot_week(df, demand, start_hour=0)
     fig_week.savefig("dispatch_week.png", bbox_inches="tight")
+
+    # 2x2 figure with one representative week per season
+    plot_seasonal_weeks(df, demand, save_path="dispatch_seasons.png")
+
     plt.show()

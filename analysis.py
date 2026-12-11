@@ -101,7 +101,8 @@ def spared_pct(df) -> float:
 
     return float(surplus_percentage)
 
-def plot_week(df, demand, start_hour=0):
+def _draw_week(ax, df, demand, start_hour, title):
+    """Draw one week of dispatch onto `ax`. Returns the twin axis."""
 
     # =====================================================
     # 1. CHECK DATA
@@ -160,16 +161,10 @@ def plot_week(df, demand, start_hour=0):
 
     storage = week["soc"].to_numpy() * C_storage
 
-    # =====================================================
-    # 3. CREATE FIGURE
-    # =====================================================
-
-    fig, ax = plt.subplots(figsize=(15, 6))
-
     hours = np.arange(168)
 
     # =====================================================
-    # 4. GENERATION STACKPLOT
+    # 3. GENERATION STACKPLOT
     # =====================================================
 
     ax.stackplot(
@@ -201,7 +196,7 @@ def plot_week(df, demand, start_hour=0):
     )
 
     # =====================================================
-    # 5. DEMAND LINE (RED)
+    # 4. DEMAND LINE (RED)
     # =====================================================
 
     ax.plot(
@@ -214,7 +209,7 @@ def plot_week(df, demand, start_hour=0):
     )
 
     # =====================================================
-    # 6. STORAGE LINE (BLACK) - RIGHT AXIS
+    # 5. STORAGE LINE (BLACK) - RIGHT AXIS
     # =====================================================
 
     ax2 = ax.twinx()
@@ -230,27 +225,31 @@ def plot_week(df, demand, start_hour=0):
     )
 
     # =====================================================
-    # 7. LABELS AND TITLE
+    # 6. LABELS AND TITLE
     # =====================================================
 
-    ax.set_title("Electricity Dispatch - One Week")
-
+    ax.set_title(title)
     ax.set_xlabel("Hour")
     ax.set_ylabel("Power (kW)")
     ax2.set_ylabel("Stored energy (kWh)")
-
+    # Make the right axis use scientific notation to save space.
+    ax2.ticklabel_format(style="sci", axis="y", scilimits=(5, 5))
     ax.set_xlim(0, 167)
-    ax.set_xticks(np.arange(0, 168, 12))
-
+    ax.set_xticks(np.arange(0, 168, 24))
     ax.grid(axis="y", alpha=0.3)
 
-    # =====================================================
-    # 8. COMBINED LEGEND
-    # =====================================================
+    return ax2
 
+
+def plot_week(df, demand, start_hour=0):
+    """One-week dispatch stackplot. Returns the figure."""
+
+    fig, ax = plt.subplots(figsize=(15, 6))
+    ax2 = _draw_week(ax, df, demand, start_hour, "Electricity Dispatch Over One Week")
+
+    # Combined legend outside the axis (power handles + storage line)
     handles1, labels1 = ax.get_legend_handles_labels()
     handles2, labels2 = ax2.get_legend_handles_labels()
-
     ax.legend(
         handles1 + handles2,
         labels1 + labels2,
@@ -261,6 +260,66 @@ def plot_week(df, demand, start_hour=0):
     )
 
     fig.tight_layout()
+    return fig
+
+
+# Representative weeks for each southern-hemisphere season.
+# The data in run.py has already been rolled by 182 days so that hour 0
+# corresponds roughly to the start of January.
+SEASON_WEEKS = [
+    ("Summer (Jan)",   0 * 24),
+    ("Autumn (Apr)",  90 * 24),
+    ("Winter (Jul)", 181 * 24),
+    ("Spring (Oct)", 273 * 24),
+]
+
+
+def plot_seasonal_weeks(df, demand, save_path=None):
+    """2x2 figure: one one-week dispatch stackplot per season."""
+
+    fig, axes = plt.subplots(2, 2, figsize=(18, 10))
+
+    # Only draw axis labels on the outer borders of the 2x2 grid:
+    #   - "Power (kW)"        on the left column
+    #   - "Stored energy..."  on the right column
+    #   - "Hour"              on the bottom row
+    outer_left   = {axes[0, 0], axes[1, 0]}
+    outer_right  = {axes[0, 1], axes[1, 1]}
+    outer_bottom = {axes[1, 0], axes[1, 1]}
+
+    last_ax = None
+    last_ax2 = None
+    for ax, (title, start) in zip(axes.flat, SEASON_WEEKS):
+        ax2 = _draw_week(ax, df, demand, start, title)
+        if ax not in outer_left:
+            ax.set_ylabel("")
+        if ax not in outer_right:
+            ax2.set_ylabel("")
+        if ax not in outer_bottom:
+            ax.set_xlabel("")
+        last_ax = ax
+        last_ax2 = ax2
+
+    # Single shared legend at the bottom, pulled from the last panel
+    handles1, labels1 = last_ax.get_legend_handles_labels()
+    handles2, labels2 = last_ax2.get_legend_handles_labels()
+    fig.legend(
+        handles1 + handles2,
+        labels1 + labels2,
+        loc="lower center",
+        bbox_to_anchor=(0.5, -0.02),
+        ncol=4,
+        frameon=False,
+        fontsize=10,
+    )
+
+    fig.suptitle("Electricity dispatch during one week of each season")
+    # Extra w_pad/h_pad puts space between subplots so the tick
+    # numbers on adjacent panels don't collide.
+    fig.tight_layout(rect=(0, 0.04, 1, 0.97), w_pad=4, h_pad=3)
+
+    if save_path is not None:
+        fig.savefig(save_path, bbox_inches="tight")
 
     return fig
 
@@ -331,6 +390,71 @@ def plot_pie(df, save_path=None):
 
     # Save before show(): with some backends the figure is closed when
     # the user dismisses the window.
+    if save_path is not None:
+        plt.savefig(save_path, bbox_inches="tight")
+
+    plt.show()
+
+
+def plot_investment_pie(fractions, save_path=None):
+    """Pie of investment share by technology (nuclear / wind / solar / storage).
+
+    `fractions` is the dict returned as result["fractions"] from optimize_mix.
+    Styled to match plot_pie so the two pies can sit side-by-side.
+    """
+
+    # Only the four decision variables of the optimizer appear here: hydro,
+    # gas, and battery_discharge are not independent investments in the model.
+    labels_map = {
+        "nuclear": "Nuclear",
+        "wind":    "Wind",
+        "solar":   "Solar",
+        "storage": "Storage",
+    }
+
+    # Colors chosen to match plot_pie, where slices get matplotlib's default
+    # C0..C5 in the order nuclear/hydro/wind/solar/gas/battery_discharge.
+    # Storage here = battery_discharge there, so storage -> C5 (brown).
+    color_map = {
+        "nuclear": "C0",  # blue
+        "wind":    "C2",  # green
+        "solar":   "C3",  # red
+        "storage": "C5",  # brown
+    }
+
+    techs  = list(labels_map.keys())
+    labels = [labels_map[t] for t in techs]
+    values = [fractions[t] for t in techs]
+    colors = [color_map[t] for t in techs]
+
+    total = sum(values)
+    if total == 0:
+        raise ValueError("Investment fractions sum to zero.")
+
+    percentages = [100 * v / total for v in values]
+    legend_labels = [
+        f"{lab} ({pct:.1f}%)" for lab, pct in zip(labels, percentages)
+    ]
+
+    # Create pie chart
+    plt.figure(figsize=(9, 7))
+    wedges, _ = plt.pie(
+        values,
+        startangle=90,
+        radius=0.85,
+        colors=colors,
+    )
+
+    # Legend to the right of the pie, outside the plot area.
+    plt.legend(
+        wedges, legend_labels,
+        loc="center left", bbox_to_anchor=(1.0, 0.5), frameon=False,
+    )
+
+    plt.title("Investment Share", pad=20)
+    plt.axis("equal")
+    plt.tight_layout()
+
     if save_path is not None:
         plt.savefig(save_path, bbox_inches="tight")
 
